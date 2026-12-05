@@ -3,9 +3,9 @@ FROM python:3.13-slim-trixie
 
 LABEL org.opencontainers.image.title="Grout" \
       org.opencontainers.image.description="Paste a GigaPan link, get the full-resolution image: a lossless pyramidal TIFF, Preview-sized parts, snapshots and a zoomable viewer." \
-      org.opencontainers.image.source="https://github.com/au12/grout" \
+      org.opencontainers.image.source="https://github.com/au12/Grout" \
       org.opencontainers.image.licenses="MIT" \
-      net.unraid.docker.icon="https://raw.githubusercontent.com/au12/grout/main/icon.png" \
+      net.unraid.docker.icon="https://raw.githubusercontent.com/au12/Grout/main/icon.png" \
       net.unraid.docker.webui="http://[IP]:[PORT:8080]/"
 
 # libvips crops parts, snapshots and viewer exports straight out of the TIFF without loading it whole.

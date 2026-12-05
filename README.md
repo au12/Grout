@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/desktop-download.jpg" alt="A stadium panorama assembling itself tile by tile while Grout downloads it">
+  <img src="docs/images/desktop-download.jpg" alt="A Mars panorama filling in tile by tile while Grout downloads it">
 </p>
 
 GigaPan hosts thousands of gigapixel panoramas but only lets you look at them through its zoom viewer. Grout fetches every tile of a panorama and sets them, without recompressing a single pixel, into one TIFF you can keep. Big panoramas also come as overlapping parts that macOS Preview can open, and everything you save lands in a library with a zoomable viewer.
@@ -18,7 +18,7 @@ GigaPan hosts thousands of gigapixel panoramas but only lets you look at them th
 ## Highlights
 
 - **Exactly GigaPan's pixels.** Tiles are copied byte for byte into a tiled JPEG TIFF, the same layout libtiff writes. Nothing is decoded or recompressed, so the file is pixel-for-pixel what GigaPan serves at full zoom.
-- **Fast.** Async downloads over keep-alive connections, 32 at a time by default, backing off on their own when GigaPan pushes back. Tiles stream straight into the TIFF in arrival order, so there are no temporary files and no second pass.
+- **Fast.** Async downloads over keep-alive connections, 64 at a time by default, backing off on their own when GigaPan pushes back. Tiles stream straight into the TIFF in arrival order, so there are no temporary files and no second pass. In testing it pulled about 430 tiles a second from GigaPan: a 1.2-gigapixel panorama, zoom levels included, in about a minute.
 - **Picks up where it stopped.** The TIFF's index is saved every few seconds. Stop the container, lose the network or reboot the server and the download resumes from the last tile.
 - **Keeps the zoom levels.** GigaPan's smaller levels are stored inside the TIFF as a standard pyramid (reduced-resolution SubIFDs), so the file is a complete archive of what GigaPan served and the viewer opens instantly.
 - **Parts for macOS Preview.** Preview stops drawing images past roughly half a gigapixel and leaves the rest black. Grout cuts big panoramas into overlapping, tile-aligned parts, lossless TIFF or JPEG, that open anywhere. The cuts are previewed on the panorama before you download.
@@ -37,7 +37,7 @@ GigaPan hosts thousands of gigapixel panoramas but only lets you look at them th
     <td width="50%"><img src="docs/images/desktop-download.jpg" alt="The panorama filling in tile by tile during a download"><br><sub>Downloading: the panorama fills in as the tiles land</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/desktop-item.jpg" alt="A saved GigaPan with its files, parts and snapshots"><br><sub>Saved: the TIFF, its parts, the overview and snapshot crops</sub></td>
+    <td><img src="docs/images/desktop-item.jpg" alt="A saved GigaPan with its files and snapshots"><br><sub>Saved: the TIFF, overview, snapshot crops and metadata</sub></td>
     <td><img src="docs/images/desktop-viewer.jpg" alt="The zoom viewer with a snapshot marked"><br><sub>Explore: zoom through the whole thing, snapshots marked, crop anything</sub></td>
   </tr>
   <tr>
@@ -61,7 +61,7 @@ GigaPan hosts thousands of gigapixel panoramas but only lets you look at them th
 
    ```sh
    wget -O /boot/config/plugins/dockerMan/templates-user/my-Grout.xml \
-     https://raw.githubusercontent.com/au12/grout/main/unraid/grout.xml
+     https://raw.githubusercontent.com/au12/Grout/main/unraid/grout.xml
    ```
 
 2. Go to **Docker → Add Container**, choose **Grout** from the template list, check the two folders and apply. The defaults put the web UI on port **47688** (GROUT on a phone keypad), downloads in `/mnt/user/downloads/GigaPan` and Grout's own data in `/mnt/user/appdata/grout`.
@@ -105,7 +105,7 @@ Everything is optional; the UI lets you change the per-download options too.
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `GROUT_PASSWORD` | empty | Password for the web UI. Leave empty when only your LAN or an authenticating proxy can reach it. |
-| `GROUT_CONCURRENCY` | `32` | Tiles fetched at once (1-128). Grout lowers it by itself when GigaPan refuses or slows down. |
+| `GROUT_CONCURRENCY` | `64` | Tiles fetched at once (1-128). Grout lowers it by itself when GigaPan refuses or slows down. |
 | `GROUT_PARALLEL_JOBS` | `1` | GigaPans downloading at the same time; the rest wait in the queue. |
 | `GROUT_SPLIT` | `auto` | `auto` (parts only when the image is bigger than Preview can show), `off`, a number of strips like `4`, or a grid like `2x3`. |
 | `GROUT_SPLIT_MAX_MP` | `330` | Largest part `auto` makes, in megapixels. |
@@ -141,7 +141,7 @@ The image includes the same engine as a command:
 
 ```sh
 docker exec grout python -m grout download https://www.gigapan.com/gigapans/146504
-docker exec grout python -m grout download https://www.gigapan.com/galleries/11088/gigapans --split 4 --parts-format jpeg
+docker exec grout python -m grout download "https://www.gigapan.com/galleries/<id>/gigapans" --split 4 --parts-format jpeg
 docker exec grout python -m grout info 146504
 docker exec grout python -m grout split "/output/…/….tif" --split 2x3
 ```
@@ -150,7 +150,8 @@ docker exec grout python -m grout split "/output/…/….tif" --split 2x3
 
 ## How it works
 
-- GigaPan's metadata comes from its JSON endpoints (`/gigapans/<id>.json` and `/beta/gigapans/<id>.json`), with the page itself and its KML as fallbacks. Snapshots, galleries and profiles are read the same way.
+- GigaPan's metadata comes from its JSON endpoints (`/gigapans/<id>.json` and `/beta/gigapans/<id>.json`), with the page itself as a fallback. Snapshots, galleries and profiles are read the same way.
+- Previews are stitched from one of GigaPan's small zoom levels, because its thumbnail service times out or errors for many sizes, and from your own TIFF once a panorama is saved.
 - Tiles live at `tile<id ÷ 1000>.gigapan.com/gigapans0/<id>/tiles/…` as a quadtree of 256 px JPEGs, named the way GigaPan's own viewer names them. Grout probes the four known tile hosts and fails over between them.
 - The tile servers only speak TLS 1.2 with RSA key exchange, which Python refuses by default, so Grout re-enables OpenSSL's broader cipher list for them. Certificates are still verified.
 - Each tile's quantization and Huffman tables are split off; when every tile of a level shares them (they always have so far) they're stored once in the TIFF's JPEGTables tag and each tile keeps only its compressed data, exactly as libtiff does it. Tiles that don't match keep their own tables, and any that can't be stored as they are get re-encoded with the level's own tables.
@@ -164,9 +165,11 @@ pip install -r requirements-dev.txt     # needs libvips (apt install libvips42t6
 pytest -q                               # unit tests plus end-to-end runs against a mock GigaPan
 ruff check grout tests dev
 GROUT_DATA=./data GROUT_OUTPUT=./output python -m grout serve --port 8080
-python dev/demo.py                      # the UI against a mock GigaPan with demo data
-python dev/screenshots.py http://localhost:8080 docs/images
+python dev/demo.py --data ./output      # the UI against a mock GigaPan serving panoramas you've saved
+python dev/screenshots.py --data ./output   # the README screenshots (needs Playwright)
 ```
+
+The screenshots use five NASA panoramas, all public domain: `python -m grout download 25576 91673 110926 125627 182795 -o ./output`.
 
 ## Notes
 

@@ -129,6 +129,27 @@ def test_pause_and_resume(tmp_path, mock):
         mock.delay = 0
 
 
+def test_previews(tmp_path, mock):
+    app = create_app(settings(tmp_path, mock))
+    with TestClient(app) as c:
+        # before it's saved: stitched from GigaPan's tiles, in fixed widths
+        r = c.get("/api/preview/146504.jpg?w=500")
+        assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+        im = Image.open(io.BytesIO(r.content))
+        assert im.width == 640 and abs(im.width / im.height - 2600 / 700) < 0.05
+        assert Image.open(io.BytesIO(c.get("/api/preview/146504.jpg?w=99999").content)).width == 2000
+        assert c.get("/api/preview/999999.jpg").status_code == 404
+
+        # once saved: made from the TIFF, without asking GigaPan
+        c.post("/api/resolve", json={"text": "146504"})
+        c.post("/api/items", json={"ids": [146504], "options": {"split": "off", "snapshots": False}})
+        assert wait_state(c, 146504)["state"] == "done"
+        tiles_before = sum(mock.hits.values())
+        im = Image.open(io.BytesIO(c.get("/api/preview/146504.jpg?w=960").content))
+        assert im.width == 960
+        assert sum(mock.hits.values()) == tiles_before
+
+
 def test_password(tmp_path, mock):
     app = create_app(settings(tmp_path, mock, password="hunter2"))
     with TestClient(app) as c:

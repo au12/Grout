@@ -2,18 +2,18 @@
 <Container version="2">
   <Name>Grout</Name>
   <Repository>ghcr.io/au12/grout:latest</Repository>
-  <Registry>https://github.com/au12/grout/pkgs/container/grout</Registry>
+  <Registry>https://github.com/au12/Grout/pkgs/container/grout</Registry>
   <Network>bridge</Network>
   <MyIP/>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/au12/grout/issues</Support>
-  <Project>https://github.com/au12/grout</Project>
+  <Support>https://github.com/au12/Grout/issues</Support>
+  <Project>https://github.com/au12/Grout</Project>
   <Overview>Grout saves GigaPan panoramas at full resolution. Paste a gigapan.com link (or an ID, embed, gallery or profile) and it downloads every tile and assembles them, without recompressing anything, into one lossless TIFF that keeps GigaPan's zoom levels. Big panoramas also come as overlapping parts that macOS Preview can open, along with an overview JPEG, full-resolution crops of every snapshot people tagged, and the metadata. A built-in viewer zooms through anything in your library, and you can crop out any region as a JPEG. Downloads resume after a restart.</Overview>
   <Category>Downloaders: MediaApp:Photos Tools:</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
-  <TemplateURL>https://raw.githubusercontent.com/au12/grout/main/unraid/grout.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/au12/grout/main/icon.png</Icon>
+  <TemplateURL>https://raw.githubusercontent.com/au12/Grout/main/unraid/grout.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/au12/Grout/main/icon.png</Icon>
   <ExtraParams>--restart=unless-stopped</ExtraParams>
   <PostArgs/>
   <CPUset/>
@@ -24,7 +24,7 @@
   <Config Name="Downloads" Target="/output" Default="/mnt/user/downloads/GigaPan" Mode="rw" Description="Where finished GigaPans go, one folder per panorama. A full-resolution TIFF is roughly 0.6 bytes per pixel (about 700 MB per gigapixel), plus the same again if you keep parts." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/downloads/GigaPan</Config>
   <Config Name="AppData" Target="/config" Default="/mnt/user/appdata/grout" Mode="rw" Description="Library database, thumbnails and the indexes that let interrupted downloads resume." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/grout</Config>
   <Config Name="Password" Target="GROUT_PASSWORD" Default="" Mode="" Description="Optional password for the web UI. Leave empty when only your LAN (or an authenticating proxy) can reach it." Type="Variable" Display="always" Required="false" Mask="true"/>
-  <Config Name="Parallel requests" Target="GROUT_CONCURRENCY" Default="32" Mode="" Description="Tiles fetched at once (1-128). Grout backs off by itself if GigaPan starts refusing." Type="Variable" Display="advanced" Required="false" Mask="false">32</Config>
+  <Config Name="Parallel requests" Target="GROUT_CONCURRENCY" Default="64" Mode="" Description="Tiles fetched at once (1-128). Grout backs off by itself if GigaPan starts refusing." Type="Variable" Display="advanced" Required="false" Mask="false">64</Config>
   <Config Name="Downloads at once" Target="GROUT_PARALLEL_JOBS" Default="1" Mode="" Description="How many GigaPans download at the same time; the rest wait in the queue." Type="Variable" Display="advanced" Required="false" Mask="false">1</Config>
   <Config Name="Split default" Target="GROUT_SPLIT" Default="auto" Mode="" Description="auto (parts only when the image is bigger than Preview can show), off, a number of strips (e.g. 4) or a grid like 2x3." Type="Variable" Display="advanced" Required="false" Mask="false">auto</Config>
   <Config Name="Megapixels per part" Target="GROUT_SPLIT_MAX_MP" Default="330" Mode="" Description="Largest part 'auto' makes. macOS Preview stops drawing at about 530 MP; 330 leaves room." Type="Variable" Display="advanced" Required="false" Mask="false">330</Config>

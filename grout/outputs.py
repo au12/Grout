@@ -288,7 +288,11 @@ def write_info(path: Path, info: GigapanInfo, outputs: list[dict], stats: dict) 
     def rel(o):
         o = dict(o)
         if isinstance(o.get("path"), Path):
-            o["file"] = o.pop("path").name
+            p = o.pop("path")
+            try:
+                o["file"] = str(p.relative_to(path.parent))
+            except ValueError:
+                o["file"] = p.name
         return o
 
     doc = {

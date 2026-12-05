@@ -44,7 +44,7 @@ class Options:
     overview: bool = True
     overview_px: int = 4096
     snapshots: bool = True
-    concurrency: int = 32
+    concurrency: int = 64
 
     @classmethod
     def from_dict(cls, d: dict | None, defaults: Options | None = None) -> Options:
@@ -147,7 +147,7 @@ class Job:
                  auth: str | None = None, info: GigapanInfo | None = None,
                  on_progress: Callable[[Progress], None] | None = None,
                  on_info: Callable[[GigapanInfo], None] | None = None,
-                 site: str = SITE, tile_hosts=TILE_HOSTS, attempts: int = 7,
+                 site: str = SITE, tile_hosts=TILE_HOSTS, attempts: int = 7, skip_complete: bool = False,
                  session_factory: Callable[[int], aiohttp.ClientSession] = net.make_session):
         self.gid = int(gid)
         self.out_root = Path(out_root)
@@ -161,6 +161,8 @@ class Job:
         self.tile_hosts = tile_hosts
         self.attempts = attempts
         self.session_factory = session_factory
+        self.skip_complete = skip_complete
+        self.prior_elapsed = 0.0
         self.progress = Progress()
         self.writer: TiledTiffWriter | None = None
         self.pyramid: Pyramid | None = None
@@ -202,7 +204,7 @@ class Job:
             return None
         top = self.pyramid.max_level
         lv = self.pyramid.level(top)
-        return {"cols": lv.cols, "rows": lv.rows, "map": self.writer.done_map(top)}
+        return {"cols": lv.cols, "rows": lv.rows, "bits": self.writer.done_bits(top)}
 
     # ---- progress -------------------------------------------------------------------------------
     def _note(self, msg: str) -> None:
@@ -253,6 +255,11 @@ class Job:
             self.item_dir = self.out_root / self.stem
             master = self.item_dir / f"{self.stem}.tif"
             have_master = master.exists() and not (self.item_dir / f"{self.stem}.tif.part").exists()
+            if have_master and self.skip_complete and (self.item_dir / f"{self.stem}.json").exists():
+                self._phase("done", "Already saved")
+                self._note(f"Already saved: {master}")
+                return {"item_dir": self.item_dir, "stem": self.stem, "master": master, "skipped": True,
+                        "outputs": [{"kind": "master", "path": master}], "stats": {}, "thumb": None}
             if not have_master:
                 await self._download(client, master)
             else:
@@ -279,6 +286,10 @@ class Job:
         self.item_dir.mkdir(parents=True, exist_ok=True)
         self.writer = TiledTiffWriter(master, pyr, levels, self.work_dir / "partial" / f"{info.id}.index")
         have = await asyncio.to_thread(self.writer.open, True)
+        if have:
+            self.prior_elapsed = float(self.writer.extra.get("elapsed", 0.0))
+            self.progress.bytes = int(self.writer.extra.get("bytes", 0))
+            self.progress.retries = int(self.writer.extra.get("retries", 0))
         self.progress.tiles_total = self.writer.tiles_total
         self.progress.full_total = pyr.full.count
         if have:
@@ -294,6 +305,7 @@ class Job:
             self._note(f"Saved {master.name} ({master.stat().st_size / 1e6:,.0f} MB)")
         except BaseException:
             with contextlib.suppress(Exception):
+                self._stamp_totals()
                 await asyncio.to_thread(self.writer.checkpoint)
             self.writer.close()
             raise
@@ -413,9 +425,15 @@ class Job:
                 batch.append(nxt)
             await asyncio.to_thread(self._write_batch, batch)
             if time.monotonic() - last_checkpoint > 3:
+                self._stamp_totals()
                 await asyncio.to_thread(self.writer.checkpoint)
                 last_checkpoint = time.monotonic()
+        self._stamp_totals()
         await asyncio.to_thread(self.writer.checkpoint)
+
+    def _stamp_totals(self) -> None:
+        self.writer.extra.update({"elapsed": self.prior_elapsed + time.time() - self.progress.started,
+                                  "bytes": self.progress.bytes, "retries": self.progress.retries})
 
     def _write_batch(self, batch) -> None:
         for g, x, y, data in batch:
@@ -537,7 +555,8 @@ class Job:
                 except Exception as e:
                     self._note(f"Couldn't crop the snapshots: {e}")
         stats = {
-            "tiles": self.progress.tiles_total, "bytes": self.progress.bytes, "seconds": round(time.time() - self.progress.started, 1),
+            "tiles": self.progress.tiles_total, "bytes": self.progress.bytes,
+            "seconds": round(self.prior_elapsed + time.time() - self.progress.started, 1),
             "retries": self.progress.retries, "reconstructed": [list(t) for t in self.reconstructed],
             "normalized": self.progress.normalized, "host": self.progress.host,
             "pyramid_levels": (self.pyramid.max_level + 1) if (self.pyramid and opts.pyramid) else None,
@@ -547,6 +566,7 @@ class Job:
         await asyncio.to_thread(outputs.write_info, info_path, info, result_outputs, stats)
         result_outputs.append({"kind": "info", "path": info_path})
         self._phase("done", "Done")
+        self.progress.elapsed = stats["seconds"]
         self._note(f"Finished in {stats['seconds']:,.0f} s")
         return {"item_dir": item_dir, "stem": stem, "master": master, "outputs": result_outputs, "stats": stats,
                 "thumb": thumb if thumb.exists() else None}

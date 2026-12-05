@@ -190,6 +190,13 @@ def test_tiff_resume(tmp_path, mock):
     w.close()  # simulated crash
     w2 = TiledTiffWriter(tmp_path / "r.tif", mock.pyramid, levels, tmp_path / "r.idx")
     assert w2.open() == len(first)
+    # the packed tilemap the UI polls: tile i at bit i % 8 of byte i // 8, row-major
+    lv = mock.pyramid.full
+    bits = w2.done_bits(top)
+    assert len(bits) == (lv.count + 7) // 8
+    done = {(x, y) for x, y in first}
+    for i in range(lv.count):
+        assert bool(bits[i >> 3] & (1 << (i & 7))) == ((i % lv.cols, i // lv.cols) in done)
     for x, y in tiles:
         if not w2.has(top, x, y):
             w2.add(top, x, y, mock.tiles[tile_path(top, x, y)])

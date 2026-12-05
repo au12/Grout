@@ -8,6 +8,8 @@
 - `grout/engine.py` one download job; `grout/outputs.py` parts, overview, snapshot crops, metadata.
 - `grout/server.py` FastAPI app, job manager, SSE; `grout/static/` the UI (plain ES modules, no build step).
 - `tests/mockgigapan.py` is a faithful stand-in for gigapan.com; the end-to-end tests and `dev/demo.py` use it.
+- `dev/screenshots.py --data <folder of saved NASA GigaPans>` retakes every README screenshot through `dev/demo.py`;
+  rerun it after visible UI changes.
 
 ## Rules
 

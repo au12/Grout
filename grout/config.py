@@ -48,7 +48,7 @@ class Settings:
     def from_env(cls) -> Settings:
         e = os.environ.get
         defaults = Options.from_dict({
-            "concurrency": _int(e("GROUT_CONCURRENCY"), 32, 1, 128),
+            "concurrency": _int(e("GROUT_CONCURRENCY"), 64, 1, 128),
             "pyramid": _bool(e("GROUT_PYRAMID"), True),
             "split": (e("GROUT_SPLIT") or "auto").strip().lower(),
             "split_max_mp": _float(e("GROUT_SPLIT_MAX_MP"), 330.0),

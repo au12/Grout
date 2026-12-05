@@ -84,7 +84,7 @@ async def _download(args) -> int:
     for gid, auth in ids:
         printer = _Printer()
         job = Job(gid, out_root=out, work_dir=work, options=opts, auth=auth, on_progress=printer,
-                  site=s.site, tile_hosts=s.tile_hosts)
+                  site=s.site, tile_hosts=s.tile_hosts, skip_complete=not args.redo)
         try:
             result = await job.run()
         except KeyboardInterrupt:
@@ -161,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     dl.add_argument("--no-overview", action="store_true")
     dl.add_argument("--no-snapshots", action="store_true")
     dl.add_argument("-j", "--concurrency", type=int, default=None)
+    dl.add_argument("--redo", action="store_true", help="remake the extras of GigaPans that are already saved")
 
     inf = sub.add_parser("info", help="print what GigaPan says about a link")
     inf.add_argument("links", nargs="+")

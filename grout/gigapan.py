@@ -16,7 +16,6 @@ from . import net
 from .geometry import tile_path
 
 SITE = "https://www.gigapan.com"
-STATIC = "https://static.gigapan.com"
 TILE_HOSTS = (
     "https://tile{nn}.gigapan.com",
     "http://tile{nn}.gigapan.com",
@@ -142,15 +141,6 @@ class GigapanInfo:
     def megapixels(self) -> float:
         return self.width * self.height / 1e6
 
-    def thumbnail_url(self, box_w: int = 600, box_h: int = 300) -> str:
-        """GigaPan's own thumbnail service, sized to fit a box."""
-        ratio = self.width / max(1, self.height)
-        w, h = box_w, round(box_w / ratio)
-        if h > box_h:
-            h, w = box_h, round(box_h * ratio)
-        auth = f".{self.auth_key}" if self.is_private and self.auth_key else ""
-        return f"{STATIC}/gigapans0/{self.id}/images{auth}/{self.id}-{max(1, w)}x{max(1, h)}.jpg"
-
     def to_dict(self) -> dict:
         d = asdict(self)
         d.pop("auth_key", None)
@@ -171,9 +161,6 @@ class CollectionItem:
     name: str
     owner: str = ""
 
-    def thumbnail_url(self) -> str:
-        return f"{STATIC}/gigapans0/{self.id}/images/{self.id}-300x150.jpg"
-
 
 @dataclass
 class Collection:
@@ -187,7 +174,7 @@ class Collection:
 def _person(o: dict | None) -> tuple[str, str]:
     if not isinstance(o, dict):
         return "", ""
-    full = " ".join(x for x in (o.get("first_name"), o.get("last_name")) if x).strip()
+    full = " ".join(x.strip() for x in (o.get("first_name"), o.get("last_name")) if x and x.strip())
     return full or o.get("username") or "", o.get("username") or ""
 
 
@@ -270,8 +257,8 @@ class GigaPanClient:
         self.site = site.rstrip("/")
         self.tile_hosts = list(tile_hosts)
 
-    async def _json(self, url: str, ok404: bool = True):
-        raw = await net.fetch(self.session, url, ok404=ok404)
+    async def _json(self, url: str, ok404: bool = True, attempt_timeout: float = 20.0, attempts: int = 3):
+        raw = await net.fetch(self.session, url, ok404=ok404, attempt_timeout=attempt_timeout, attempts=attempts)
         if raw is None:
             return None
         try:
@@ -279,8 +266,8 @@ class GigaPanClient:
         except (json.JSONDecodeError, UnicodeDecodeError):
             return None
 
-    async def _text(self, url: str, ok404: bool = True) -> str | None:
-        raw = await net.fetch(self.session, url, ok404=ok404)
+    async def _text(self, url: str, ok404: bool = True, attempt_timeout: float = 15.0, attempts: int = 3) -> str | None:
+        raw = await net.fetch(self.session, url, ok404=ok404, attempt_timeout=attempt_timeout, attempts=attempts)
         return raw.decode("utf-8", "replace") if raw is not None else None
 
     async def resolve_embed(self, key: str) -> int:
@@ -294,7 +281,8 @@ class GigaPanClient:
         q = f"?auth_key={auth}" if auth else ""
         core_t = asyncio.ensure_future(self._json(f"{self.site}/gigapans/{gid}.json{q}"))
         beta_t = asyncio.ensure_future(self._json(f"{self.site}/beta/gigapans/{gid}.json{q}"))
-        page_t = asyncio.ensure_future(self._text(f"{self.site}/gigapans/{gid}{q}"))
+        # the page only adds the photographer's display name and galleries, so it may not hold things up
+        page_t = asyncio.ensure_future(self._text(f"{self.site}/gigapans/{gid}{q}", attempt_timeout=12, attempts=2))
         core, beta, page = await asyncio.gather(core_t, beta_t, page_t, return_exceptions=True)
         core = core if isinstance(core, dict) else {}
         beta = beta if isinstance(beta, dict) else {}
@@ -335,6 +323,16 @@ class GigaPanClient:
         if snapshots and info.snapshots_available > len(info.snapshots):
             info.snapshots = await self.snapshots(gid, info.snapshots_available)
         return info
+
+    async def dims(self, gid: int) -> GigapanInfo:
+        """Just enough to fetch tiles (one fast request), e.g. for gallery previews."""
+        d = await self._json(f"{self.site}/gigapans/{gid}.json")
+        g = (d or {}).get("gigapan") or {}
+        if not g.get("width"):
+            raise NotFound(f"GigaPan {gid} wasn't found, or it's private.")
+        return GigapanInfo(id=int(gid), name=g.get("name") or f"GigaPan {gid}", width=int(g["width"]),
+                           height=int(g["height"]), levels=int(g.get("levels") or 0) or None,
+                           is_private=bool(g.get("is_private")))
 
     async def snapshots(self, gid: int, available: int | None = None) -> list[Snapshot]:
         out: dict[int, Snapshot] = {}

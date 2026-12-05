@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, jpeg, net, outputs
+from . import __version__, jpeg, net, outputs, preview
 from .config import Settings
 from .engine import Cancelled, Job, Options, Progress
 from .geometry import Pyramid, max_level_for
@@ -62,6 +62,8 @@ class Manager:
         self._last_progress: dict[int, float] = {}
         self.session = None
         self.tiffs: OrderedDict[int, tuple[float, TiffFile]] = OrderedDict()
+        self.preview_locks: dict[int, asyncio.Lock] = {}
+        self._warming: set[asyncio.Task] = set()
 
     @property
     def client(self) -> GigaPanClient:
@@ -255,6 +257,48 @@ class Manager:
             return None
         return folder
 
+    # ---- previews ----------------------------------------------------------------------------
+    def preview_path(self, gid: int, width: int) -> Path:
+        return self.s.data_dir / "work" / "previews" / f"{gid}-{preview.bucket(width)}.jpg"
+
+    async def preview(self, gid: int, width: int) -> Path:
+        path = self.preview_path(gid, width)
+        if path.exists():
+            return path
+        lock = self.preview_locks.setdefault(gid, asyncio.Lock())
+        async with lock:
+            if path.exists():
+                return path
+            item = self.store.get(gid)
+            master = self.master_path(item) if item and item.get("outputs") else None
+            w = preview.bucket(width)
+            if master:
+                data = await asyncio.to_thread(preview.from_master, master, w)
+            else:
+                info = self.cached_info(gid)
+                if not info and item and (item.get("info") or {}).get("width"):
+                    info = GigapanInfo.from_dict(item["info"])
+                if not info:
+                    info = await self.client.dims(gid)
+                data = await preview.from_gigapan(self.client, info, w)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_bytes(data)
+            tmp.replace(path)
+            return path
+
+    def warm(self, gid: int, width: int) -> None:
+        if self.preview_path(gid, width).exists():
+            return
+
+        async def go():
+            with contextlib.suppress(Exception):
+                await self.preview(gid, width)
+
+        t = asyncio.create_task(go())
+        self._warming.add(t)
+        t.add_done_callback(self._warming.discard)
+
     # ---- tiles for the viewer ------------------------------------------------------------------
     def master_path(self, item: dict) -> Path | None:
         for o in item["outputs"]:
@@ -317,11 +361,8 @@ def summary(item: dict, m: Manager) -> dict:
     outs = item.get("outputs") or []
     master = next((o for o in outs if o.get("kind") == "master"), None)
     info = item.get("info") or {}
-    remote = None
-    if info.get("width"):
-        with contextlib.suppress(Exception):
-            remote = GigapanInfo.from_dict(info).thumbnail_url(900, 300)
-    thumb_file = m.s.data_dir / "work" / "thumbs" / f"{item['id']}.jpg"
+    gid = item["id"]
+    thumb_file = m.s.data_dir / "work" / "thumbs" / f"{gid}.jpg"
     job = m.running.get(item["id"])
     return {
         "id": item["id"], "name": item["name"] or info.get("name") or f"GigaPan {item['id']}",
@@ -331,8 +372,9 @@ def summary(item: dict, m: Manager) -> dict:
         "size": master.get("size") if master else None, "zoom": bool(master and master.get("levels", 1) > 1),
         "parts": sum(1 for o in outs if o.get("kind") == "part"),
         "snapshots": len(info.get("snapshots") or []),
-        "thumb": f"/api/items/{item['id']}/thumb.jpg?v={int(item['updated'])}" if thumb_file.exists() else remote,
-        "remote_thumb": remote,
+        "thumb": f"/api/items/{gid}/thumb.jpg?v={int(item['updated'])}" if thumb_file.exists()
+        else f"/api/preview/{gid}.jpg?w=960",
+        "preview": f"/api/preview/{gid}.jpg?w=1400",
     }
 
 
@@ -342,7 +384,7 @@ def detail(item: dict, m: Manager) -> dict:
     outs = []
     for o in item.get("outputs") or []:
         o = dict(o)
-        o["url"] = f"/api/items/{gid}/files/{o['rel']}"
+        o["url"] = f"/api/items/{gid}/files/{_quote_path(o['rel'])}"
         outs.append(o)
     d.update({"info": item.get("info") or {}, "options": item.get("options") or {}, "outputs": outs,
               "log": (item.get("progress") or {}).get("log") or [], "dir": item.get("dir")})
@@ -355,7 +397,7 @@ def resolved(info: GigapanInfo, m: Manager) -> dict:
     plan = outputs.plan_parts(info.width, info.height, m.s.default_options.split, m.s.default_options.split_max_mp,
                               m.s.default_options.split_overlap)
     d = info.to_dict()
-    d.update({"kind": "gigapan", "thumb": info.thumbnail_url(1400, 420), "tiles_full": pyr.full.count,
+    d.update({"kind": "gigapan", "thumb": f"/api/preview/{info.id}.jpg?w=1400", "tiles_full": pyr.full.count,
               "tiles_total": pyr.total_tiles, "auto_parts": len(plan), "state": existing["state"] if existing else None,
               "levels_count": pyr.max_level + 1})
     return d
@@ -478,13 +520,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if ref.kind in ("gallery", "profile"):
                     col = await client.collection(ref)
                     return {"input": tok, "kind": "collection", "type": col.kind, "title": col.title, "url": col.url,
-                            "items": [{"id": i.id, "name": i.name, "owner": i.owner, "thumb": i.thumbnail_url(),
+                            "items": [{"id": i.id, "name": i.name, "owner": i.owner,
+                                       "thumb": f"/api/preview/{i.id}.jpg?w=480",
                                        "state": (store.get(i.id) or {}).get("state")} for i in col.items]}
                 gid = int(ref.value) if ref.kind == "gigapan" else await client.resolve_embed(ref.value)
                 if ref.auth:
                     manager.auths[gid] = ref.auth
                 info = manager.cached_info(gid) or await client.info(gid, ref.auth)
                 manager.infos[gid] = (time.time(), info)
+                manager.warm(gid, 1400)
                 return {"input": tok, **resolved(info, manager)}
             except ValueError as e:
                 return {"input": tok, "kind": "error", "error": str(e)}
@@ -545,23 +589,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tm = hit[0].tilemap() if hit else None
         if not tm:
             return {"active": False}
-        raw = tm["map"]
-        bits = bytearray((len(raw) + 7) // 8)
-        for i, b in enumerate(raw):
-            if b:
-                bits[i >> 3] |= 1 << (i & 7)
-        return {"active": True, "cols": tm["cols"], "rows": tm["rows"], "bits": base64.b64encode(bits).decode()}
+        return {"active": True, "cols": tm["cols"], "rows": tm["rows"], "bits": base64.b64encode(tm["bits"]).decode()}
 
     @app.get("/api/items/{gid}/thumb.jpg")
     async def thumb(gid: int):
         f = s.data_dir / "work" / "thumbs" / f"{gid}.jpg"
         if f.exists():
             return FileResponse(f, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
-        item = item_or_404(gid)
-        info = item.get("info") or {}
-        if info.get("width"):
-            return RedirectResponse(GigapanInfo.from_dict(info).thumbnail_url(900, 300))
-        raise HTTPException(404)
+        item_or_404(gid)
+        return RedirectResponse(f"/api/preview/{gid}.jpg?w=960")
+
+    @app.get("/api/preview/{gid}.jpg")
+    async def preview_jpg(gid: int, w: int = 960):
+        try:
+            path = await manager.preview(gid, max(160, min(2400, w)))
+        except Exception as e:
+            raise HTTPException(404, _friendly(e)) from e
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=604800"})
 
     @app.get("/api/items/{gid}/viewer")
     def viewer(gid: int):
@@ -629,6 +673,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "That file isn't there any more.")
         return FileResponse(path, filename=path.name)
 
+    @app.get("/api/items/{gid}/snapshots.zip")
+    def snapshots_zip(gid: int):
+        import tempfile
+        import zipfile
+
+        item = item_or_404(gid)
+        crops = [o for o in item["outputs"] if o.get("kind") == "snapshot"]
+        files = [(s.output_dir / o["rel"]) for o in crops if (s.output_dir / o["rel"]).exists()]
+        if not files:
+            raise HTTPException(404, "No snapshot crops saved for this GigaPan.")
+        spool = tempfile.SpooledTemporaryFile(max_size=64 << 20)  # noqa: SIM115 - closed by the stream
+        with zipfile.ZipFile(spool, "w", zipfile.ZIP_STORED) as z:
+            for f in files:
+                z.write(f, f.name)
+        spool.seek(0)
+
+        def chunks():
+            try:
+                while block := spool.read(1 << 20):
+                    yield block
+            finally:
+                spool.close()
+
+        name = f"{item['name'] or gid} - snapshots.zip"
+        return StreamingResponse(chunks(), media_type="application/zip",
+                                 headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_quote(name)}"})
+
     @app.get("/api/events")
     async def events(request: Request):
         q = manager.subscribe()
@@ -665,6 +736,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return HTMLResponse(index_html, headers={"Cache-Control": "no-cache"})
 
     return app
+
+
+def _quote_path(rel: str) -> str:
+    from urllib.parse import quote
+
+    return quote(rel, safe="/")
 
 
 def _quote(name: str) -> str:

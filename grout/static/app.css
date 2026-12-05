@@ -227,6 +227,8 @@ h3 {
   font-weight: 720;
   font-stretch: 112%;
   text-wrap: balance;
+  overflow-wrap: anywhere; /* GigaPan titles are often file names with no spaces */
+  min-width: 0;
 }
 
 .heading {
@@ -247,6 +249,11 @@ h3 {
 
 .small {
   font-size: 0.8125rem;
+}
+
+.path {
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .byline {
@@ -420,9 +427,14 @@ h3 {
   font-size: 0.8125rem;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 /* ---- panorama strip -------------------------------------------------------------------------- */
 .strip {
   position: relative;
+  container-type: inline-size;
   overflow: hidden;
   border-radius: var(--radius);
   background: var(--tile);
@@ -460,7 +472,7 @@ h3 {
 .strip .part em {
   position: absolute;
   left: 6px;
-  top: 6px;
+  bottom: 6px; /* snapshot names sit above their boxes, so part numbers go low */
   padding: 1px 7px;
   border-radius: 6px;
   background: rgb(0 0 0 / 55%);
@@ -489,11 +501,27 @@ h3 {
   opacity: 1;
 }
 
+.strip.many .snap::after {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.strip.many .snap:hover::after {
+  opacity: 1;
+}
+
+.strip .overlay .snap {
+  pointer-events: auto;
+}
+
 .strip .snap::after {
   content: attr(data-name);
   position: absolute;
   left: -2px;
   bottom: calc(100% + 4px);
+  max-width: min(24em, 46cqw);
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 1px 6px;
   border-radius: 5px;
   background: var(--warn);
@@ -501,6 +529,23 @@ h3 {
   font-size: 0.7rem;
   font-weight: 700;
   white-space: nowrap;
+}
+
+/* names stay inside the strip: right-hand snapshots hang theirs leftwards, top ones go below */
+.strip .snap.r::after {
+  left: auto;
+  right: -2px;
+}
+
+.strip .snap.b::after {
+  bottom: auto;
+  top: calc(100% + 4px);
+}
+
+@container (max-width: 560px) {
+  .strip .snap::after {
+    font-size: 0.625rem;
+  }
 }
 
 .toggles {
@@ -532,6 +577,7 @@ h3 {
 /* ---- the sheet: one resolved GigaPan ---------------------------------------------------------- */
 .sheet {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 22px;
   margin-top: 36px;
 }
@@ -544,6 +590,17 @@ h3 {
   gap: 16px;
 }
 
+/* a long title wraps beside the toggles instead of pushing them onto a row of their own */
+.sheet-head > :first-child {
+  flex: 1 1 0;
+  min-width: min(100%, 22rem);
+}
+
+.sheet-head > .toggles,
+.sheet-head > .row {
+  flex: none;
+}
+
 .options {
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
 }
@@ -554,7 +611,7 @@ h3 {
   align-content: start;
 }
 
-.option label.switch {
+.option .switch {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -693,6 +750,7 @@ h3 {
   font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .pick .small {
@@ -715,17 +773,21 @@ h3 {
 
 .shelf {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 34px;
 }
 
 .pano {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   text-decoration: none;
 }
 
 .pano .strip {
-  height: clamp(84px, var(--h, 22vw), 300px);
+  width: 100%;
+  min-height: 84px;
+  max-height: 300px;
 }
 
 .pano:hover .strip {
@@ -744,6 +806,8 @@ h3 {
   font-size: 1.2rem;
   font-weight: 660;
   font-stretch: 106%;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .pano-facts {
@@ -836,13 +900,39 @@ h3 {
   color: var(--text);
 }
 
+.back svg {
+  flex: none;
+}
+
 .item {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 28px;
 }
 
-.hero-strip {
-  height: clamp(120px, var(--h, 26vw), 520px);
+.split-2 > * {
+  min-width: 0;
+}
+
+.about {
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.about.open {
+  display: block;
+}
+
+.linklike {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
 
 .live {

@@ -18,7 +18,7 @@ import aiohttp
 
 from . import __version__
 
-USER_AGENT = f"Grout/{__version__} (+https://github.com/au12/grout)"
+USER_AGENT = f"Grout/{__version__} (+https://github.com/au12/Grout)"
 
 
 def gigapan_ssl_context() -> ssl.SSLContext:
@@ -35,7 +35,7 @@ def make_session(concurrency: int = 32) -> aiohttp.ClientSession:
         limit=max(8, concurrency + 8), limit_per_host=0, ssl=gigapan_ssl_context(), ttl_dns_cache=600,
         keepalive_timeout=30, enable_cleanup_closed=True,
     )
-    timeout = aiohttp.ClientTimeout(total=90, connect=15, sock_connect=15, sock_read=45)
+    timeout = aiohttp.ClientTimeout(total=60, connect=10, sock_connect=10, sock_read=20)
     return aiohttp.ClientSession(connector=connector, timeout=timeout, headers={"User-Agent": USER_AGENT})
 
 
@@ -50,13 +50,14 @@ RETRY_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523,
 
 
 async def fetch(session: aiohttp.ClientSession, url: str, *, attempts: int = 4, as_text: bool = False,
-                ok404: bool = False) -> bytes | str | None:
+                ok404: bool = False, attempt_timeout: float | None = None) -> bytes | str | None:
     """GET with retries on network errors and retryable statuses. 404 returns None if ``ok404``."""
     delay = 0.6
     last: Exception | None = None
+    kw = {"timeout": aiohttp.ClientTimeout(total=attempt_timeout)} if attempt_timeout else {}
     for attempt in range(attempts):
         try:
-            async with session.get(url) as r:
+            async with session.get(url, **kw) as r:
                 if r.status == 200:
                     return await (r.text() if as_text else r.read())
                 if r.status in (404, 410) and ok404:

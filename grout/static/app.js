@@ -54,7 +54,7 @@ const ICONS = {
   ext: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
 };
 const icon = (n) =>
-  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
+  `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 
 // ---- api ------------------------------------------------------------------------------------------
 async function api(path, opts = {}) {
@@ -202,12 +202,28 @@ function stripOverlay({ width, height }, parts = [], snaps = []) {
   const pct = (v, total) => `${((v / total) * 100).toFixed(3)}%`;
   return `<div class="overlay">
     ${parts.map((p) => `<div class="part" data-part="${p.index}" style="left:${pct(p.x, width)};width:${pct(p.width, width)};top:${pct(p.y, height)};height:${pct(p.height, height)};bottom:auto"><em>${p.index}</em></div>`).join("")}
-    ${snaps.map((s) => `<div class="snap" data-name="${esc(s.name || "Snapshot")}" style="left:${pct(s.x0, width)};top:${pct(s.y0, height)};width:${pct(s.x1 - s.x0, width)};height:${pct(s.y1 - s.y0, height)}"></div>`).join("")}
+    ${snaps
+      .map((s) => {
+        const side = (s.x0 + s.x1) / 2 > width * 0.6 ? " r" : "";
+        const below = s.y0 < height * 0.14 ? " b" : "";
+        return `<div class="snap${side}${below}" data-name="${esc(s.name || "Snapshot")}" style="left:${pct(s.x0, width)};top:${pct(s.y0, height)};width:${pct(s.x1 - s.x0, width)};height:${pct(s.y1 - s.y0, height)}"></div>`;
+      })
+      .join("")}
   </div>`;
 }
 
-function stripStyle(w, h, max = 420) {
-  return `aspect-ratio:${w} / ${h};max-height:${max}px`;
+const PREVIEW_WIDTHS = [480, 960, 1400, 2000];
+
+function previewImg(id, cap, lazy = true) {
+  // cap: the widest the strip gets, in CSS pixels
+  const set = PREVIEW_WIDTHS.map((w) => `/api/preview/${id}.jpg?w=${w} ${w}w`).join(", ");
+  const size = Math.round(Math.min(1180, cap));
+  return `<img src="/api/preview/${id}.jpg?w=960" srcset="${set}" sizes="min(calc(100vw - 32px), ${size}px)" alt=""${lazy ? ' loading="lazy"' : ""}>`;
+}
+
+function stripStyle(w, h, max = 460) {
+  // exact aspect (the overlays are positioned in image percentages); tall images get narrower, not cropped
+  return `aspect-ratio:${w} / ${h};width:min(100%, ${Math.round((max * w) / h)}px)`;
 }
 
 const stateLabel = (it) =>
@@ -215,10 +231,11 @@ const stateLabel = (it) =>
     it.state
   ] || it.state;
 
-function optionsForm(o, { width, height, snapshots = 0, prefix = "o" }) {
-  const parts = planParts(width, height, "auto", o.split_max_mp, o.split_overlap);
-  const auto = parts.length ? `Auto (${parts.length})` : "Auto (none)";
-  const modes = [["auto", auto], ["off", "Off"], ["2", "2"], ["3", "3"], ["4", "4"], ["6", "6"]];
+function optionsForm(o, { width = 0, height = 0, snapshots = 0, prefix = "o" }) {
+  // width 0: several GigaPans of different sizes (a gallery), so no part count to show
+  const parts = width ? planParts(width, height, "auto", o.split_max_mp, o.split_overlap) : null;
+  const auto = !parts ? "Auto" : parts.length ? `Auto (${parts.length})` : "Auto (none)";
+  const modes = [["auto", auto], ["off", "Off"], ["2", "2"], ["3", "3"], ["4", "4"]];
   const split = String(o.split || "auto");
   return `<div class="tiles options" data-options="${prefix}">
     <div class="option">
@@ -244,7 +261,7 @@ function optionsForm(o, { width, height, snapshots = 0, prefix = "o" }) {
       snapshots
         ? `<div class="option">
       <label class="switch">Snapshot crops <input type="checkbox" name="snapshots" ${o.snapshots ? "checked" : ""}></label>
-      <p>Saves the ${snapshots === 1 ? "snapshot" : `${snapshots} snapshots`} people tagged as full-resolution JPEGs.</p>
+      <p>Saves the ${snapshots === 1 ? "snapshot" : snapshots > 1 ? `${num(snapshots)} snapshots` : "snapshots"} people tagged as full-resolution JPEGs.</p>
     </div>`
         : ""
     }
@@ -283,7 +300,9 @@ class Mosaic {
     this.img = null;
     this.grout = getComputedStyle(document.documentElement).getPropertyValue("--grout").trim() || "#3a4a51";
     this.base = getComputedStyle(document.documentElement).getPropertyValue("--tile").trim() || "#1f2a2f";
-    const src = item.remote_thumb || item.thumb;
+    const want = canvas.getBoundingClientRect().width * Math.min(2, window.devicePixelRatio || 1);
+    const w = PREVIEW_WIDTHS.find((x) => x >= want) || PREVIEW_WIDTHS.at(-1);
+    const src = item.id ? `/api/preview/${item.id}.jpg?w=${w}` : item.preview || item.thumb;
     if (src) {
       const im = new Image();
       im.decoding = "async";
@@ -329,15 +348,20 @@ class Mosaic {
     this.complete = true;
     this.redraw();
   }
+  fit() {
+    // like object-fit: cover, so it lines up with the <img> strips
+    const s = Math.max(this.c.width / this.w, this.c.height / this.h);
+    return { s, ox: (this.c.width - this.w * s) / 2, oy: (this.c.height - this.h * s) / 2 };
+  }
   cell() {
-    return (this.c.width * 256) / this.w;
+    return 256 * this.fit().s;
   }
   rect(i) {
     const x = i % this.cols, y = Math.floor(i / this.cols);
-    const s = this.c.width / this.w;
+    const { s, ox, oy } = this.fit();
     const x0 = x * 256, y0 = y * 256;
     const x1 = Math.min(this.w, x0 + 256), y1 = Math.min(this.h, y0 + 256);
-    return { x0, y0, x1, y1, dx: x0 * s, dy: y0 * s, dw: (x1 - x0) * s, dh: (y1 - y0) * s };
+    return { x0, y0, x1, y1, dx: ox + x0 * s, dy: oy + y0 * s, dw: (x1 - x0) * s, dh: (y1 - y0) * s };
   }
   tile(i) {
     if (!this.img || i >= this.cols * this.rows) return;
@@ -357,25 +381,26 @@ class Mosaic {
     ctx.fillStyle = this.base;
     ctx.fillRect(0, 0, c.width, c.height);
     if (!this.img) return;
+    const { s, ox, oy } = this.fit();
+    const W = this.w * s, H = this.h * s;
     if (this.complete) {
-      ctx.drawImage(this.img, 0, 0, c.width, c.height);
+      ctx.drawImage(this.img, ox, oy, W, H);
       return;
     }
     ctx.globalAlpha = 0.16;
-    ctx.drawImage(this.img, 0, 0, c.width, c.height);
+    ctx.drawImage(this.img, ox, oy, W, H);
     ctx.globalAlpha = 1;
     if (this.cell() >= 7) {
       ctx.strokeStyle = this.grout;
       ctx.lineWidth = 1;
-      const s = c.width / this.w;
       ctx.beginPath();
       for (let x = 1; x < this.cols; x++) {
-        const px = Math.round(x * 256 * s) + 0.5;
+        const px = Math.round(ox + x * 256 * s) + 0.5;
         ctx.moveTo(px, 0);
         ctx.lineTo(px, c.height);
       }
       for (let y = 1; y < this.rows; y++) {
-        const py = Math.round(y * 256 * s) + 0.5;
+        const py = Math.round(oy + y * 256 * s) + 0.5;
         ctx.moveTo(0, py);
         ctx.lineTo(c.width, py);
       }
@@ -394,7 +419,7 @@ function watchMosaic(canvas, item) {
       const t = await api(`/api/items/${item.id}/tilemap`);
       if (t.active) m.setBits(t.cols, t.rows, t.bits);
     } catch {}
-    if (!stop) setTimeout(tick, 900);
+    if (!stop) setTimeout(tick, 500);
   };
   tick();
   const off = () => {
@@ -499,8 +524,8 @@ function gigapanSheet(r, i) {
   const parts = planParts(r.width, r.height, o.split, o.split_max_mp, o.split_overlap);
   const inLib = state.items.get(r.id);
   return `<article class="sheet" data-sheet="${i}">
-    <div class="strip show-snaps ${parts.length ? "show-parts" : ""}" style="${stripStyle(r.width, r.height)}">
-      <img src="${esc(r.thumb)}" alt="" loading="lazy">
+    <div class="strip show-snaps ${parts.length ? "show-parts" : ""} ${r.snapshots.length > 8 ? "many" : ""}" style="${stripStyle(r.width, r.height)}">
+      ${previewImg(r.id, (460 * r.width) / r.height)}
       ${stripOverlay(r, parts, r.snapshots)}
     </div>
     <div class="sheet-head">
@@ -577,8 +602,11 @@ function updateSheetLive(el, r, it) {
   if (active && !el.mosaic) {
     const canvas = document.createElement("canvas");
     $("img", strip)?.replaceWith(canvas);
-    el.mosaic = watchMosaic(canvas, { ...it, remote_thumb: r.thumb });
+    el.mosaic = watchMosaic(canvas, { ...it, preview: r.thumb });
     $$(".options", el).forEach((x) => (x.hidden = true));
+    // the tiles landing are the thing to watch now; the overlays come back with their toggles
+    strip.classList.remove("show-parts", "show-snaps");
+    $$("[data-toggle]", el).forEach((t) => t.setAttribute("aria-pressed", "false"));
   }
   if (active) {
     facts.classList.add("live");
@@ -643,14 +671,16 @@ function collectionSheet(r, i) {
         )
         .join("")}
     </div>
-    ${optionsForm(o, { width: 70000, height: 20000, snapshots: 1, prefix: `c${i}` })}
-    <div class="actions"><button class="btn primary big" data-act="queue">${icon("download")} Download <span data-count>${fresh}</span> GigaPans</button></div>
+    ${optionsForm(o, { snapshots: -1, prefix: `c${i}` })}
+    <div class="actions"><button class="btn primary big" data-act="queue">${icon("download")}<span data-count>${queueLabel(fresh)}</span></button></div>
   </article>`;
 }
 
+const queueLabel = (n) => (n === 1 ? "Download 1 GigaPan" : `Download ${num(n)} GigaPans`);
+
 function bindCollectionSheet(el, r) {
   const count = () => $$(".pick input:checked", el).length;
-  const refresh = () => ($("[data-count]", el).textContent = count());
+  const refresh = () => ($("[data-count]", el).textContent = queueLabel(count()));
   el.addEventListener("change", refresh);
   bindSegmented(el);
   el.addEventListener("click", async (e) => {
@@ -668,7 +698,7 @@ function bindCollectionSheet(el, r) {
         const { items } = await api("/api/items", { method: "POST", body: { ids, options: readOptions($(".options", el)) } });
         items.forEach((it) => state.items.set(it.id, it));
         renderBar();
-        toast(`Queued ${ids.length} GigaPans`);
+        toast(ids.length === 1 ? "Queued 1 GigaPan" : `Queued ${num(ids.length)} GigaPans`);
         navigate("/library");
       } catch (err) {
         toast(err.message);
@@ -743,10 +773,10 @@ const pct = (it) => (it.progress?.tiles_total ? (100 * (it.progress.tiles_done |
 
 function panoRow(it) {
   const active = ["running", "queued", "paused"].includes(it.state);
-  const media = active ? `<canvas data-mosaic="${it.id}"></canvas>` : it.thumb ? `<img src="${esc(it.thumb)}" alt="" loading="lazy">` : "";
-  const ratio = it.width && it.height ? `aspect-ratio:${it.width} / ${it.height};` : "aspect-ratio:4 / 1;";
+  const media = active ? `<canvas data-mosaic="${it.id}"></canvas>` : it.width ? previewImg(it.id, 1180) : it.thumb ? `<img src="${esc(it.thumb)}" alt="" loading="lazy">` : "";
+  const ratio = it.width && it.height ? `aspect-ratio:${it.width} / ${it.height}` : "aspect-ratio:4 / 1";
   return `<a class="pano" href="/item/${it.id}" data-link data-id="${it.id}" data-state="${it.state}">
-    <div class="strip" style="${ratio}min-height:84px;max-height:300px">${media}</div>
+    <div class="strip" style="${ratio}">${media}</div>
     <div class="pano-meta"><h2>${esc(it.name)}</h2><span class="state ${it.state}">${esc(stateLabel(it))}</span></div>
     <div class="pano-facts">
       ${it.owner ? `<span>${esc(it.owner)}</span>` : ""}
@@ -772,7 +802,9 @@ async function viewItem(idStr) {
     return;
   }
   document.title = `${it.name} · Grout`;
-  let showParts = true, showSnaps = true, mosaic = null;
+  const busy = (x) => ["running", "queued", "paused"].includes(x.state);
+  // overlays stay off while the mosaic fills in, and come on once it's saved
+  let showParts = !busy(it), showSnaps = !busy(it), mosaic = null;
   const draw = () => {
     mosaic?.stop();
     mosaic = null;
@@ -783,8 +815,8 @@ async function viewItem(idStr) {
     const master = it.outputs.find((o) => o.kind === "master");
     view.innerHTML = `<section class="wrap item">
       <div><a class="back" href="/library" data-link>${icon("back")} Library</a>
-      <div class="strip hero-strip ${showParts ? "show-parts" : ""} ${showSnaps ? "show-snaps" : ""}" style="${stripStyle(it.width || 4, it.height || 1, 520)}">
-        ${active ? `<canvas></canvas>` : `<img src="${esc(it.thumb || it.remote_thumb || "")}" alt="">`}
+      <div class="strip hero-strip ${showParts ? "show-parts" : ""} ${showSnaps ? "show-snaps" : ""} ${snaps.length > 8 ? "many" : ""}" style="${stripStyle(it.width || 4, it.height || 1, 520)}">
+        ${active ? `<canvas></canvas>` : it.width ? previewImg(id, (520 * it.width) / it.height, false) : `<img src="${esc(it.thumb || it.preview || "")}" alt="">`}
         ${it.width ? stripOverlay(it, parts, snaps) : ""}
       </div></div>
       <div class="sheet-head">
@@ -806,8 +838,8 @@ async function viewItem(idStr) {
       ${active ? `<div class="tiles facts live" data-live>${liveFacts(it)}</div>` : ""}
       <div class="split-2">
         <div style="display:grid;gap:28px">
-          ${it.outputs.length ? `<div style="display:grid;gap:12px"><h2 class="heading">Files</h2><div class="tiles files">${it.outputs.map((o) => fileRow(o, it)).join("")}</div>
-            <p class="small muted" style="margin:0">Saved in ${esc(state.config?.output || "")}/${esc(it.dir || "")}</p></div>` : ""}
+          ${it.outputs.length ? `<div style="display:grid;gap:12px"><h2 class="heading">Files</h2><div class="tiles files">${it.outputs.filter((o) => o.kind !== "snapshot").map((o) => fileRow(o, it)).join("")}${snapRow(it)}</div>
+            ${it.dir ? `<p class="small muted" style="margin:0">Saved in the folder <span class="path">${esc(it.dir)}</span></p>` : ""}</div>` : ""}
           ${snapGallery(it, snaps)}
         </div>
         <div class="details" style="display:grid;gap:28px">
@@ -818,8 +850,8 @@ async function viewItem(idStr) {
               ${info.taken ? `<dt>Taken</dt><dd>${esc(date(info.taken))}</dd>` : ""}
               ${info.views ? `<dt>Views</dt><dd>${num(info.views)}</dd>` : ""}
               ${info.tags?.length ? `<dt>Tags</dt><dd>${info.tags.map(esc).join(", ")}</dd>` : ""}
-              ${info.description ? `<dt>About</dt><dd>${esc(info.description)}</dd>` : ""}
-              ${it.progress?.elapsed && it.state === "done" ? `<dt>Download</dt><dd>${duration(it.progress.elapsed)}${it.progress.reconstructed ? `, ${num(it.progress.reconstructed)} tiles rebuilt from the level above` : ""}</dd>` : ""}
+              ${info.description ? `<dt>About</dt><dd><div class="about">${esc(info.description)}</div>${info.description.length > 380 ? `<button class="linklike small" data-act="more">Show all</button>` : ""}</dd>` : ""}
+              ${it.progress?.elapsed && it.state === "done" ? `<dt>Downloaded in</dt><dd>${duration(it.progress.elapsed)}${it.progress.reconstructed ? `, ${num(it.progress.reconstructed)} tiles rebuilt from the level above` : ""}</dd>` : ""}
             </dl></div>
           ${
             it.state === "done" && it.width
@@ -859,6 +891,12 @@ async function viewItem(idStr) {
     }
     const a = e.target.closest("[data-act]");
     if (!a) return;
+    if (a.dataset.act === "more") {
+      const about = $(".about", view);
+      about.classList.toggle("open");
+      a.textContent = about.classList.contains("open") ? "Show less" : "Show all";
+      return;
+    }
     if (a.dataset.act === "extras") {
       a.disabled = true;
       try {
@@ -889,8 +927,9 @@ async function viewItem(idStr) {
   });
   state.onItem = async (s) => {
     if (s.id !== id) return;
-    const wasActive = ["running", "queued", "paused"].includes(it.state);
-    const isActive = ["running", "queued", "paused"].includes(s.state);
+    const wasActive = busy(it);
+    const isActive = busy(s);
+    if (wasActive && !isActive) showParts = showSnaps = true;
     if (isActive && wasActive && s.state === it.state) {
       Object.assign(it, s);
       const live = $("[data-live]", view);
@@ -917,6 +956,17 @@ function fileRow(o, it) {
     <div class="name"><strong title="${esc(o.file)}">${esc(label[0])}</strong><span>${esc(label[1])}</span></div>
     <span class="size">${bytes(o.size)}</span>
     <a class="btn quiet" href="${esc(o.url)}" download aria-label="Download ${esc(o.file)}">${icon("download")}</a>
+  </div>`;
+}
+
+function snapRow(it) {
+  const crops = it.outputs.filter((o) => o.kind === "snapshot");
+  if (!crops.length) return "";
+  const total = crops.reduce((s, o) => s + (o.size || 0), 0);
+  return `<div class="file">
+    <div class="name"><strong>Snapshot crops</strong><span>${num(crops.length)} full-resolution ${crops.length === 1 ? "JPEG" : "JPEGs"}, in the Snapshots folder</span></div>
+    <span class="size">${bytes(total)}</span>
+    <a class="btn quiet" href="/api/items/${it.id}/snapshots.zip" download aria-label="Download all snapshot crops">${icon("download")}</a>
   </div>`;
 }
 

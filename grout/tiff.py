@@ -228,6 +228,7 @@ class TiledTiffWriter:
         self.force_bigtiff = force_bigtiff
         self.f = None
         self.end = self.HEADER
+        self.extra: dict = {}  # caller's running totals, kept with the index across restarts
 
     # ---- lifecycle -------------------------------------------------------------------------
     def open(self, resume: bool = True) -> int:
@@ -273,7 +274,20 @@ class TiledTiffWriter:
 
     def done_map(self, level: int) -> bytes:
         """One byte per tile (row-major), 1 when stored."""
-        return bytes(1 if c else 0 for c in self.states[level].counts)
+        return bytes(map(bool, self.states[level].counts))
+
+    def done_bits(self, level: int) -> bytes:
+        """The same map packed eight tiles to a byte, tile i at bit i % 8 of byte i // 8.
+
+        Built from slices and big-int shifts so a 100,000-tile level takes a few milliseconds:
+        it is polled while downloads run on the same event loop.
+        """
+        flags = self.done_map(level)
+        flags += bytes(-len(flags) % 8)
+        acc = 0
+        for k in range(8):
+            acc |= int.from_bytes(flags[k::8], "big") << k
+        return acc.to_bytes(len(flags) // 8, "big")
 
     def ref(self, level: int) -> LevelRef | None:
         return self.states[level].ref
@@ -331,6 +345,7 @@ class TiledTiffWriter:
             "refs": {str(g): st.ref.to_json() for g, st in self.states.items() if st.ref},
             "ref_jpeg": {str(g): base64.b64encode(st.ref_jpeg).decode() for g, st in self.states.items()
                          if st.ref_jpeg},
+            "extra": self.extra,
         }
         blob = json.dumps(header).encode()
         tmp = self.index_path.with_name(self.index_path.name + ".tmp")
@@ -372,6 +387,7 @@ class TiledTiffWriter:
             if str(g) in header.get("ref_jpeg", {}):
                 st.ref_jpeg = base64.b64decode(header["ref_jpeg"][str(g)])
         self.end = header["end"]
+        self.extra = dict(header.get("extra") or {})
         return True
 
     def _verify_tail(self, window: int = 64 << 20) -> None:

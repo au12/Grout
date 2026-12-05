@@ -39,7 +39,7 @@ def synthetic_image(width: int, height: int, seed: int = 1) -> Image.Image:
 class MockGigapan:
     id: int
     name: str
-    image: Image.Image
+    image: Image.Image | None = None
     owner: str = "Test Owner"
     username: str = "tester"
     description: str = "A synthetic test panorama."
@@ -49,14 +49,40 @@ class MockGigapan:
     quality: int = 85
     odd_tiles: dict[str, dict] = field(default_factory=dict)  # tile path -> Pillow save kwargs
     tiles: dict[str, bytes] = field(default_factory=dict)
+    w: int = 0
+    h: int = 0
+    uploaded: str = "2013-12-13T17:15:10-05:00"
+    taken: str | None = None
 
     @property
     def width(self) -> int:
-        return self.image.width
+        return self.w or self.image.width
 
     @property
     def height(self) -> int:
-        return self.image.height
+        return self.h or self.image.height
+
+    @classmethod
+    def from_tiff(cls, gid: int, path, info: dict) -> MockGigapan:
+        """Serve a real panorama saved by Grout (its JSON next to it supplies the metadata)."""
+        from grout.tiff import TiffFile
+
+        g = cls(gid, info.get("name") or f"GigaPan {gid}", None, owner=info.get("owner") or "",
+                username=info.get("owner_username") or "owner", description=info.get("description") or "",
+                tags=info.get("tags") or [], w=int(info["width"]), h=int(info["height"]),
+                uploaded=info.get("uploaded") or "", taken=info.get("taken"),
+                snapshots=[{"id": s["id"], "name": s["name"], "description": s.get("description", ""),
+                            "owner": s.get("owner", ""),
+                            "bounds": {"xmin": s["x0"], "ymin": s["y0"], "xmax": s["x1"], "ymax": s["y1"]}}
+                           for s in info.get("snapshots") or []])
+        pyr = g.pyramid
+        with TiffFile(path) as tif:
+            for lv in tif.levels:
+                level = next(i for i in range(pyr.max_level, -1, -1) if pyr.level(i).width == lv.width)
+                for y in range(lv.rows):
+                    for x in range(lv.cols):
+                        g.tiles[tile_path(level, x, y)] = tif.jpeg_tile(lv, x, y)
+        return g
 
     @property
     def pyramid(self) -> Pyramid:
@@ -106,6 +132,7 @@ class MockGigaPanServer:
         app.router.add_get(r"/profiles/{user}/gigapans", self.profile)
         app.router.add_get(r"/embeds/{key}/", self.embed)
         app.router.add_get(r"/{host}/gigapans0/{gid:\d+}/{tdir}/{tail:.+}", self.tile)
+        app.router.add_get("/__demo/delay", self.set_delay)
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
         site = web.TCPSite(self._runner, "127.0.0.1", 0)
@@ -136,14 +163,15 @@ class MockGigaPanServer:
         return web.json_response({"gigapan": {
             "name": g.name, "width": g.width, "height": g.height, "levels": g.pyramid.max_level + 1,
             "id": g.id, "is_private": False, "description": g.description, "views": 42,
-            "created_at": "2013-12-13T17:15:10-05:00", "taken_at": None, "latitude": None, "longitude": None,
+            "created_at": g.uploaded, "taken_at": g.taken, "latitude": None, "longitude": None,
             "auth_key": "0123456789abcdef0123456789abcdef", "img_type": "jpg",
         }})
 
     def _snap_items(self, g: MockGigapan):
         return [[s["id"], {"name": s["name"], "bounds": s["bounds"], "id": s["id"], "views": 3,
                            "description": s.get("description", ""), "comment_set": None,
-                           "owner": {"username": "snapper", "id": 9, "first_name": "Snap", "last_name": "Per"},
+                           "owner": {"username": "snapper", "id": 9, "first_name": s.get("owner", "Snap Per"),
+                                     "last_name": ""},
                            "created": "2015-12-01 11:31:47"}] for s in g.snapshots]
 
     async def beta_json(self, request):
@@ -151,7 +179,7 @@ class MockGigaPanServer:
         items = self._snap_items(g)
         return web.json_response({
             "name": g.name, "width": float(g.width), "height": float(g.height), "levels": g.pyramid.max_level + 1,
-            "gigapixels": g.width * g.height / 1e9, "uploaded": "2013-12-13 17:15:10", "taken": None,
+            "gigapixels": g.width * g.height / 1e9, "uploaded": g.uploaded, "taken": g.taken,
             "tag_set": g.tags, "description": g.description, "views": 42, "id": g.id,
             "owner": {"username": g.username, "id": 7, "first_name": g.owner, "last_name": ""},
             "projection": {"type": "spherical"},
@@ -213,6 +241,10 @@ class MockGigaPanServer:
         g = self.gigapans[gid]
         return web.Response(text=f"<script>var gigapan = {json.dumps(self._object(g))};</script>",
                             content_type="text/html")
+
+    async def set_delay(self, request):
+        self.delay = float(request.query.get("s", 0))
+        return web.json_response({"delay": self.delay})
 
     async def tile(self, request):
         g = self._g(request)
