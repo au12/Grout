@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Grout</Name>
+  <Repository>ghcr.io/au12/grout:latest</Repository>
+  <Registry>https://github.com/au12/grout/pkgs/container/grout</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/au12/grout/issues</Support>
+  <Project>https://github.com/au12/grout</Project>
+  <Overview>Grout saves GigaPan panoramas at full resolution. Paste a gigapan.com link (or an ID, embed, gallery or profile) and it downloads every tile and assembles them, without recompressing anything, into one lossless TIFF that keeps GigaPan's zoom levels. Big panoramas also come as overlapping parts that macOS Preview can open, along with an overview JPEG, full-resolution crops of every snapshot people tagged, and the metadata. A built-in viewer zooms through anything in your library, and you can crop out any region as a JPEG. Downloads resume after a restart.</Overview>
+  <Category>Downloaders: MediaApp:Photos Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/au12/grout/main/unraid/grout.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/au12/grout/main/icon.png</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="WebUI port" Target="8080" Default="47688" Mode="tcp" Description="Web interface port (47688 spells GROUT on a phone keypad)." Type="Port" Display="always" Required="true" Mask="false">47688</Config>
+  <Config Name="Downloads" Target="/output" Default="/mnt/user/downloads/GigaPan" Mode="rw" Description="Where finished GigaPans go, one folder per panorama. A full-resolution TIFF is roughly 0.6 bytes per pixel (about 700 MB per gigapixel), plus the same again if you keep parts." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/downloads/GigaPan</Config>
+  <Config Name="AppData" Target="/config" Default="/mnt/user/appdata/grout" Mode="rw" Description="Library database, thumbnails and the indexes that let interrupted downloads resume." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/grout</Config>
+  <Config Name="Password" Target="GROUT_PASSWORD" Default="" Mode="" Description="Optional password for the web UI. Leave empty when only your LAN (or an authenticating proxy) can reach it." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Parallel requests" Target="GROUT_CONCURRENCY" Default="32" Mode="" Description="Tiles fetched at once (1-128). Grout backs off by itself if GigaPan starts refusing." Type="Variable" Display="advanced" Required="false" Mask="false">32</Config>
+  <Config Name="Downloads at once" Target="GROUT_PARALLEL_JOBS" Default="1" Mode="" Description="How many GigaPans download at the same time; the rest wait in the queue." Type="Variable" Display="advanced" Required="false" Mask="false">1</Config>
+  <Config Name="Split default" Target="GROUT_SPLIT" Default="auto" Mode="" Description="auto (parts only when the image is bigger than Preview can show), off, a number of strips (e.g. 4) or a grid like 2x3." Type="Variable" Display="advanced" Required="false" Mask="false">auto</Config>
+  <Config Name="Megapixels per part" Target="GROUT_SPLIT_MAX_MP" Default="330" Mode="" Description="Largest part 'auto' makes. macOS Preview stops drawing at about 530 MP; 330 leaves room." Type="Variable" Display="advanced" Required="false" Mask="false">330</Config>
+  <Config Name="Part overlap (px)" Target="GROUT_SPLIT_OVERLAP" Default="1280" Mode="" Description="Pixels neighbouring parts share, so nobody near a cut gets sliced in half." Type="Variable" Display="advanced" Required="false" Mask="false">1280</Config>
+  <Config Name="Part format" Target="GROUT_PARTS_FORMAT" Default="tiff|jpeg" Mode="" Description="tiff copies GigaPan's tiles as they are (lossless); jpeg re-saves at matching quality for wider compatibility." Type="Variable" Display="advanced" Required="false" Mask="false">tiff</Config>
+  <Config Name="Keep zoom levels" Target="GROUT_PYRAMID" Default="true|false" Mode="" Description="Store GigaPan's smaller levels inside the TIFF as a standard pyramid (needed by the viewer, adds about a third)." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+  <Config Name="Notifications" Target="GROUT_NOTIFY" Default="" Mode="" Description="Optional Apprise URLs (comma-separated) told when a download finishes or fails, e.g. ntfy://ntfy.sh/my-topic or a Home Assistant hassio:// URL." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Public URL" Target="GROUT_PUBLIC_URL" Default="" Mode="" Description="Optional https:// address used for links in notifications." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID to run as." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID to run as." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="UMASK" Target="UMASK" Default="002" Mode="" Description="File creation mask for downloads." Type="Variable" Display="advanced" Required="false" Mask="false">002</Config>
+  <Config Name="Time zone" Target="TZ" Default="America/Chicago" Mode="" Description="Time zone for logs." Type="Variable" Display="advanced" Required="false" Mask="false">America/Chicago</Config>
+</Container>

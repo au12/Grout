@@ -1,0 +1,34 @@
+[project]
+name = "grout"
+dynamic = ["version"]
+description = "Paste a GigaPan link, get the full-resolution image: lossless TIFF, Preview-sized parts, viewer and snapshots."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+
+[tool.setuptools.dynamic]
+version = { attr = "grout.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "ASYNC", "RUF"]
+ignore = [
+  "B008",     # FastAPI dependencies are declared as default arguments
+  "RUF001",   # typographic characters in user-facing strings are intentional
+  "RUF002",
+  "RUF003",
+  "SIM105",
+  "SIM108",
+  "E501",
+  "ASYNC230", # small local file reads/writes are fine on the event loop
+  "ASYNC240",
+]
